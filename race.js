@@ -63,7 +63,7 @@
     slicks: 4,
   });
 
-  const KART_COLORS = ["#ff4757", "#3e7bff", "#a55eea", "#ffa502"];
+  const KART_COLORS = ["#ff4757", "#3e7bff", "#a55eea", "#1dd1c1"]; // no rival close to the player's red
   const KART_NAMES = ["You", "Turbo Tim", "Drift Dia", "Speedy Sal"];
 
   /* ---------- helpers ---------- */

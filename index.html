@@ -16,21 +16,22 @@
   <div id="hud" class="hidden">
     <div id="pos">4<span>th</span></div>
     <div id="lap">Lap 1/3</div>
-    <div id="laptime">⏱ 0.0s</div>
+    <div id="laptime"><span id="lapCur">⏱ 0.0s</span><span id="lapBest" class="dim"></span></div>
     <div id="speed">0 km/h</div>
     <div id="boost">Boost ready</div>
     <button id="pauseBtn" class="chip" aria-label="Pause (Esc)"><svg width="12" height="14" viewBox="0 0 12 14" aria-hidden="true"><rect x="1" y="1" width="3.5" height="12" rx="1" fill="currentColor"/><rect x="7.5" y="1" width="3.5" height="12" rx="1" fill="currentColor"/></svg></button>
   </div>
 
-  <div id="overlay" class="screen">
+  <div id="overlay" class="screen solid">
     <h1>Kart Rush</h1>
-    <p class="tagline">Your kart follows the cursor — no keys needed</p>
-    <p class="help">
-      🖱️ Move the mouse (or drag a finger) to steer — the kart drives itself toward it<br/>
-      🖱️ Click, tap or press <kbd>Space</kbd> for a <b>turbo boost</b> (short cooldown)<br/>
-      ⏸ <kbd>Esc</kbd> or <kbd>P</kbd> pauses<br/>
-      🏁 First to finish 3 laps wins — stay on the asphalt, grab ⚡ boxes, dodge the oil
-    </p>
+    <p class="tagline">Your kart follows the cursor — just point and race</p>
+    <p class="menuBest hidden" id="menuBest"></p>
+    <dl class="controls">
+      <dt>Steer</dt><dd>Move the mouse or drag a finger — your kart follows</dd>
+      <dt>Boost</dt><dd>Click, tap or <kbd>Space</kbd> (short cooldown)</dd>
+      <dt>Pause</dt><dd><kbd>Esc</kbd> or <kbd>P</kbd></dd>
+      <dt>Win</dt><dd>First to finish 3 laps. Grab the <b>⚡ boxes</b>, dodge the oil</dd>
+    </dl>
     <button id="startBtn">Start race</button>
     <button id="demoBtn" class="ghost">▶ Watch demo</button>
   </div>
@@ -44,7 +45,7 @@
 
   <div id="demoBadge" class="hidden">Demo mode — click anywhere or press Esc to exit</div>
 
-  <div id="results" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="resultTitle">
+  <div id="results" class="screen solid hidden" role="dialog" aria-modal="true" aria-labelledby="resultTitle">
     <h1 id="resultTitle">Finished</h1>
     <p class="tagline" id="resultDetail"></p>
     <table id="resultTable">

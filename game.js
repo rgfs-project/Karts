@@ -189,7 +189,8 @@
 
   const $ = id => document.getElementById(id);
   const hud = $("hud"), overlay = $("overlay"), results = $("results"), pauseEl = $("pause");
-  const posEl = $("pos"), lapEl = $("lap"), speedEl = $("speed"), boostEl = $("boost"), laptimeEl = $("laptime");
+  const posEl = $("pos"), lapEl = $("lap"), speedEl = $("speed"), boostEl = $("boost");
+  const lapCurEl = $("lapCur"), lapBestEl = $("lapBest"), menuBestEl = $("menuBest");
   const muteBtn = $("muteBtn"), demoBadge = $("demoBadge");
 
   const newSeed = () => (Math.random() * 4294967296) >>> 0;
@@ -310,7 +311,13 @@
     lastFrame = performance.now();
   }
 
+  function showMenuBest() {
+    menuBestEl.textContent = storedBest ? `Your best lap: ${storedBest.toFixed(2)}s` : "";
+    show(menuBestEl, !!storedBest);
+  }
+
   function toMenu() {
+    showMenuBest();
     demo = false; paused = false; mode = "menu"; raceId++;
     SFX.setPaused(false);
     show(hud, false); show(demoBadge, false); show(results, false); show(pauseEl, false);
@@ -341,8 +348,8 @@
   function showResults() {
     const order = race.standings(), me = race.player, place = order.indexOf(me) + 1;
     const title = $("resultTitle");
-    title.textContent = place === 1 ? "🏆 You win!" : "Finished";
-    title.className = place === 1 ? "win" : "lose";
+    title.textContent = place === 1 ? "🏆 You win!" : place <= 3 ? "Podium!" : "Finished";
+    title.className = place === 1 ? "win" : place <= 3 ? "podium" : "neutral";
     $("resultDetail").textContent = `You placed ${place}${suffix(place)} — ${(me.finishTime / 1000).toFixed(1)}s` +
       (me.bestLap ? ` · Best lap ${me.bestLap.toFixed(2)}s` : "");
     const rows = order.map((k, i) => {
@@ -412,10 +419,13 @@
       for (let y = y0; y < cy + H + step; y += step)
         g.fillRect(x + ((y * 7) % 40), y + ((x * 13) % 40), 3, 3);
 
-    const w = track.world; // fence
-    g.strokeStyle = "rgba(255,255,255,.35)";
-    g.lineWidth = 4;
-    g.setLineDash([26, 18]);
+    const w = track.world; // fence: red and white barrier blocks
+    g.lineWidth = 8;
+    g.setLineDash([]);
+    g.strokeStyle = "#e8e8ea";
+    g.strokeRect(w.x0, w.y0, w.x1 - w.x0, w.y1 - w.y0);
+    g.setLineDash([24, 24]);
+    g.strokeStyle = "#d63a3a";
     g.strokeRect(w.x0, w.y0, w.x1 - w.x0, w.y1 - w.y0);
 
     g.lineJoin = g.lineCap = "round";
@@ -440,7 +450,10 @@
     for (const s of race.slicks) {
       g.fillStyle = "rgba(8,8,14,.85)";
       g.beginPath(); g.ellipse(s.x, s.y, s.r, s.r * 0.7, 0.5, 0, Math.PI * 2); g.fill();
-      g.fillStyle = "rgba(130,95,210,.28)"; // oily sheen
+      g.strokeStyle = "rgba(205,195,255,.6)"; // light rim: about 4:1 against the asphalt
+      g.lineWidth = 2;
+      g.stroke();
+      g.fillStyle = "rgba(150,115,235,.45)"; // oily sheen
       g.beginPath(); g.ellipse(s.x - 4, s.y - 3, s.r * 0.5, s.r * 0.32, 0.5, 0, Math.PI * 2); g.fill();
     }
     for (const it of race.pickups) {
@@ -546,10 +559,16 @@
     if (mode === "race" && race.phase === "countdown") text = String(Math.max(1, Math.ceil(race.countdownLeft)));
     else if (mode === "race" && goTicks > 0) { text = "GO!"; color = "#58ff9b"; }
     if (!text) return;
+    // above the karts (the camera keeps the player at the centre), outlined to read on grass or asphalt
+    const y = Math.max(90, H * 0.28);
     g.font = "900 120px 'Segoe UI', system-ui, sans-serif";
     g.textAlign = "center"; g.textBaseline = "middle";
+    g.lineJoin = "round";
+    g.lineWidth = 10;
+    g.strokeStyle = "rgba(0,0,0,.45)";
+    g.strokeText(text, W / 2, y);
     g.fillStyle = color;
-    g.fillText(text, W / 2, H / 2);
+    g.fillText(text, W / 2, y);
   }
 
   function updateHud() {
@@ -559,7 +578,8 @@
     lapEl.textContent = `Lap ${Math.max(1, Math.min(p.lap + 1, race.laps))}/${race.laps}`;
     speedEl.textContent = Math.round(p.speed * KMH) + " km/h";
     const cur = race.phase === "countdown" ? 0 : (race.timeMs - p.lapStart) / 1000;
-    laptimeEl.textContent = `⏱ ${cur.toFixed(1)}s` + (storedBest ? ` · Best ${storedBest.toFixed(2)}s` : "");
+    lapCurEl.textContent = `⏱ ${cur.toFixed(1)}s`;
+    lapBestEl.textContent = storedBest ? ` · Best ${storedBest.toFixed(2)}s` : "";
     const ready = p.boostCd <= 0;
     boostEl.textContent = ready ? "Boost ready" : `Boost ${p.boostCd.toFixed(1)}s`;
     boostEl.classList.toggle("cooling", !ready);
@@ -602,6 +622,7 @@
   }
 
   newRace(); // a parked grid behind the menu
+  showMenuBest();
   requestAnimationFrame(frame);
 
   /* read-only handle for automated play-tests: only with ?debug in the URL */
