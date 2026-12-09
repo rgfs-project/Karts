@@ -1,0 +1,8 @@
+{
+  "name": "kart-rush",
+  "private": true,
+  "description": "Mouse-steered top-down kart racer. No dependencies, no build step.",
+  "scripts": {
+    "test": "node --check race.js && node --check game.js && node --test test/*.test.js"
+  }
+}

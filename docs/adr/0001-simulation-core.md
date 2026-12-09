@@ -1,6 +1,6 @@
 # ADR-0001: Separate a deterministic simulation core from rendering
 
-**Status:** Proposed
+**Status:** Accepted (implemented: `race.js`, `game.js`, `test/race.test.js`)
 **Date:** 2026-12-09
 **Deciders:** Repository owner (rgfs-project)
 
