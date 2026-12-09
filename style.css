@@ -9,7 +9,7 @@ html, body {
   cursor: none; /* custom reticle drawn on canvas in-game */
 }
 
-#game { position: fixed; inset: 0; display: block; }
+#game { position: fixed; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; /* no scroll/zoom while steering by touch */ }
 
 .hidden { display: none !important; }
 

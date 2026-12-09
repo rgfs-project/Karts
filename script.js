@@ -4,18 +4,37 @@
 
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
-let W, H;
+let W, H, DPR = 1;
 function resize() {
-  W = canvas.width = window.innerWidth;
-  H = canvas.height = window.innerHeight;
+  // render at device resolution so it stays sharp on high-DPI screens; game code works in CSS pixels
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = Math.round(W * DPR);
+  canvas.height = Math.round(H * DPR);
 }
 window.addEventListener("resize", resize);
 resize();
 
+/* storage can be unavailable (blocked cookies, some private modes): never let it stop the game */
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* not persisted */ } },
+};
+
+/* older browsers lack roundRect: fall back to a plain rect instead of throwing every frame */
+if (!CanvasRenderingContext2D.prototype.roundRect) {
+  CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h) { this.rect(x, y, w, h); };
+}
+
+/* game clock (ms): advances only while the game loop runs, so a background tab or a slow
+   frame rate can't inflate lap times the way the wall clock did */
+let gameMs = 0;
+
 /* ================= sound (procedural WebAudio) ================= */
 const SFX = (() => {
   let ac = null, engOsc = null, engOsc2 = null, engGain = null, engFilter = null;
-  let muted = localStorage.getItem("kartRushMuted") === "1";
+  let muted = store.get("kartRushMuted") === "1";
 
   function init() {
     if (ac) return;
@@ -65,10 +84,11 @@ const SFX = (() => {
   }
   function toggle() {
     muted = !muted;
-    localStorage.setItem("kartRushMuted", muted ? "1" : "0");
+    store.set("kartRushMuted", muted ? "1" : "0");
     return muted;
   }
-  return { init, engine, blip, thud, toggle, get muted() { return muted; } };
+  function setPaused(p) { if (ac) p ? ac.suspend() : ac.resume(); } // hidden tab: no engine drone
+  return { init, engine, blip, thud, toggle, setPaused, get muted() { return muted; } };
 })();
 
 /* ================= track ================= */
@@ -95,11 +115,12 @@ const T = {
   pickupRespawnMs: 6000,
   spinTime: 0.55,       // oil-slick spin-out duration (s)
   spinImmunity: 3,      // seconds of oil immunity after a spin
-  countdown: 3.4,       // pre-race countdown (s)
+  countdown: 3,         // pre-race countdown (s): 3, 2, 1
+  goTime: 0.7,          // how long GO! stays up after the start (s)
 };
 
 /* cached best-lap record — avoids hitting localStorage every frame */
-let storedBest = +(localStorage.getItem("kartRushBest") || 0);
+let storedBest = +(store.get("kartRushBest") || 0);
 
 /* Catmull-Rom closed spline sampling */
 function buildTrack(ctrl, perSeg = 40) {
@@ -205,11 +226,11 @@ class Kart {
     this.vx = 0; this.vy = 0;
     this.lap = -1; // grid sits just behind the line; first crossing starts lap 1
     this.prevIdx = nearestTrack(this.x, this.y).idx; // actual grid sample — was 0, which sat "ahead" of the kart and tripped the reverse-lap check on frame 1
-    this.progress = 0; this.cp = 0; // cp = halfway-gate bitmask
+    this.progress = this.lap * N + this.prevIdx; this.cp = 0; // grid order counts before the start; cp = halfway-gate bitmask
     this.finished = false; this.boostT = 0; this.boostCd = 0;
     this.spinT = 0; this.spinCd = 0; this.drafting = false;
     this.lastLap = 0; this.bestLap = 0; this.finishTime = 0; // per-race stats
-    this.lapTimeStart = performance.now();
+    this.lapTimeStart = gameMs;
   }
   get speed() { return Math.hypot(this.vx, this.vy); }
 
@@ -231,7 +252,7 @@ class Kart {
 
   raceLine() {
     const ahead = track[(this.prevIdx + this.aiLook) % N];
-    const wobble = Math.sin(performance.now() / 900 + this.rowIdx * 2.1) * 26;
+    const wobble = Math.sin(gameMs / 900 + this.rowIdx * 2.1) * 26;
     const near = nearestTrack(this.x, this.y);
     const c = track[near.idx];
     const nx = track[(near.idx + 1) % N];
@@ -321,7 +342,7 @@ class Kart {
       if (this.cp === 3 || this.lap === -1) { // both gates passed since last lap (or first crossing = race start)
         this.lap++;
         // lap timer
-        const nowMs = performance.now();
+        const nowMs = gameMs;
         const lt = (nowMs - this.lapTimeStart) / 1000;
         this.lapTimeStart = nowMs;
         // lap 0 is the run from the grid to the line, not a full lap: never time it
@@ -330,7 +351,7 @@ class Kart {
           if (!this.bestLap || lt < this.bestLap) this.bestLap = lt;
           if (this.isPlayer && !demoMode && (!storedBest || lt < storedBest)) {
             storedBest = lt;
-            localStorage.setItem("kartRushBest", lt.toFixed(2));
+            store.set("kartRushBest", lt.toFixed(2));
             SFX.blip(880, 0.15, "triangle", 0.2);
           }
         }
@@ -338,7 +359,7 @@ class Kart {
       this.cp = 0;
       if (this.lap >= LAPS && !this.finished) {
         this.finished = true;
-        this.finishTime = performance.now();
+        this.finishTime = gameMs;
         if (this.isPlayer) endRace();
       }
     } else if (this.prevIdx < N * 0.15 && idx > N * 0.85) {
@@ -448,8 +469,11 @@ function placeTrackItems() {
     const tx = nx[0] - c[0], ty = nx[1] - c[1];
     const tl = Math.hypot(tx, ty) || 1;
     // hug one side of the road — avoidable, punishes lazy center-liners
-    const off = (i % 2 ? 1 : -1) * (40 + Math.random() * 14);
-    slicks.push({ x: c[0] + (-ty / tl) * off, y: c[1] + (tx / tl) * off, r: 20 });
+    let off = (i % 2 ? 1 : -1) * (40 + Math.random() * 14);
+    const at = o => ({ x: c[0] + (-ty / tl) * o, y: c[1] + (tx / tl) * o });
+    // never drop a slick on a turbo box: switch to the other side of the road if they'd overlap
+    if (pickups.some(pk => Math.hypot(pk.x - at(off).x, pk.y - at(off).y) < 70)) off = -off;
+    slicks.push({ ...at(off), r: 20 });
   }
 }
 
@@ -542,6 +566,7 @@ const mouse = { x: W / 2, y: H / 2 - 150 };
 window.addEventListener("pointermove", e => { mouse.x = e.clientX; mouse.y = e.clientY; });
 window.addEventListener("pointerdown", e => {
   if (e.target.tagName === "BUTTON") return;
+  mouse.x = e.clientX; mouse.y = e.clientY; // touch has no hover: a tap also sets the steering target
   if (demoMode) { endDemo(); return; } // any click exits the screensaver
   if (state === "racing" && karts[0].boost()) shake = 6;
 });
@@ -552,6 +577,7 @@ let shake = 0;
 let state = "menu"; // menu | countdown | racing | done
 let demoMode = false; // screensaver: the player kart is AI-driven
 let countdown = 0;
+let goT = 0; // GO! banner timer
 let raceStart = 0;
 
 const hud = document.getElementById("hud");
@@ -581,7 +607,7 @@ function startRace(demo) {
   for (const k of karts) k.reset();
   placeTrackItems();
   particles.length = 0; skids.length = 0;
-  state = "countdown"; countdown = T.countdown; raceStart = performance.now();
+  state = "countdown"; countdown = T.countdown; goT = 0; raceStart = gameMs;
 }
 function endDemo() {
   demoMode = false;
@@ -761,7 +787,7 @@ function updateHud() {
   const p = karts[0];
   lapEl.textContent = `LAP ${Math.max(1, Math.min(p.lap + 1, LAPS))}/${LAPS}`;
   speedEl.textContent = Math.round(p.speed * 22) + " km/h";
-  const curLap = (performance.now() - p.lapTimeStart) / 1000;
+  const curLap = state === "countdown" ? 0 : (gameMs - p.lapTimeStart) / 1000;
   laptimeEl.textContent = `⏱ ${curLap.toFixed(1)}s` + (storedBest ? ` · best ${storedBest.toFixed(2)}s` : "");
   if (p.boostCd <= 0) { boostEl.textContent = "BOOST READY"; boostEl.classList.remove("cooling"); }
   else { boostEl.textContent = "boost " + p.boostCd.toFixed(1) + "s"; boostEl.classList.add("cooling"); }
@@ -772,6 +798,7 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min((now - last) / 16.67, 3);
   last = now;
+  gameMs += dt * 16.67;
 
   // camera follows player with look-ahead
   const p = karts[0];
@@ -790,13 +817,14 @@ function frame(now) {
       if (countdown <= 0) {
         state = "racing";
         // timers start at the green light, not when startRace() was called
-        raceStart = performance.now();
-        for (const k of karts) k.lapTimeStart = performance.now();
+        raceStart = gameMs;
+        for (const k of karts) k.lapTimeStart = gameMs;
+        goT = T.goTime;
       }
     }
     if (state === "racing" || state === "done") {
       updateDrafts();
-      updateItems(now);
+      updateItems(gameMs);
       SFX.engine(p.speed / T.boostSpeed, p.boostT > 0, state === "racing");
       for (const k of karts) {
         const info = k.step(dt, mouse);
@@ -816,10 +844,15 @@ function frame(now) {
       pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.life -= 0.03 * dt;
       if (pt.life <= 0) particles.splice(i, 1);
     }
-    for (const s of skids) s.alpha -= 0.0008 * dt;
+    for (let i = skids.length - 1; i >= 0; i--) {
+      skids[i].alpha -= 0.0008 * dt;
+      if (skids[i].alpha <= 0) skids.splice(i, 1); // drop faded marks instead of drawing them forever
+    }
+    if (goT > 0) goT -= dt / 60;
   }
 
   /* ---- render ---- */
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.fillStyle = "#173a20";
   ctx.fillRect(0, 0, W, H);
   ctx.save();
@@ -831,20 +864,23 @@ function frame(now) {
   for (const k of karts) k.draw(ctx);
   ctx.restore();
 
-  if (state === "racing") updateHud();
+  if (state === "racing" || state === "countdown") updateHud(); // countdown too, or the last race's numbers linger
   if (state !== "menu") drawMinimap(ctx);
 
-  if (state === "countdown") {
-    // one glyph at a time — no overlapping draw
-    const go = countdown <= 0.5;
+  if (state === "countdown" || goT > 0) {
+    // 3, 2, 1 during the countdown, then GO! once the race has actually started
+    const go = state !== "countdown";
     ctx.font = "900 120px 'Segoe UI', sans-serif";
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillStyle = go ? "#58ff9b" : "#ffd23e";
-    ctx.fillText(go ? "GO!" : Math.min(3, Math.ceil(countdown)), W / 2, H / 2);
+    ctx.fillText(go ? "GO!" : Math.max(1, Math.ceil(countdown)), W / 2, H / 2);
   }
 
   if (state !== "menu") drawCursor(ctx); // steering reticle only in-game
   requestAnimationFrame(frame); // re-schedule next frame
 }
+/* hidden tab: rAF stops (so the game clock pauses); pause audio too */
+document.addEventListener("visibilitychange", () => SFX.setPaused(document.hidden));
+
 placeTrackItems(); // show items behind the menu too
 requestAnimationFrame(frame);
